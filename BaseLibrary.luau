@@ -19,7 +19,7 @@ local function isprimitive(value)
 		or value == nil
 end
 
-local function compare<T>(what : T, t0 : T?, t1 : T?,
+local function compareTruthful<T>(what : T, t0 : T?, t1 : T?,
 	t2 : T?, t3 : T?, t4 : T?, t5 : T?, ... : T?
 )
 	if what == t0 then
@@ -52,7 +52,7 @@ local function compare<T>(what : T, t0 : T?, t1 : T?,
 						end
 					end
 
-					return compare(what, ...)
+					return compareTruthful(what, ...)
 				end
 			end
 		end
@@ -62,9 +62,102 @@ local function compare<T>(what : T, t0 : T?, t1 : T?,
 	return false
 end
 
-local function istype(value, ...)
-	return compare(type(value), ...)
+local CLASS_BASE = "__base"
+local CLASS_TYPENAME = "__type"
+local CLASS_ID = "__id"
+local CLASS_BUILDER = "__builder"
+
+local CLASS_CONSTRUCTOR = "constructor"
+local CLASS_DESTRUCTOR = "destructor"
+local CLASS_OBJECT_CREATOR = "new"
+local CLASS_OBJECT_DESTRUCTOR = "Destroy"
+
+local INSTANCE_ID = "__instanceId"
+
+-- output
+
+local function printf(...)
+	print(string.format(...))
 end
+
+local function warnf(...)
+	warn(string.format(...))
+end
+
+local function errorf(...)
+	error(string.format(...), 2)
+end
+
+
+
+local function getDebugInfo(method)
+	local source, line = debug.info(method, "sl")
+	return `{source}:{line}`
+end
+
+local function formatMemberReference(class, memberName)
+	return `{rawget(class, CLASS_TYPENAME)}.{memberName}`
+end
+
+local function getFullDebugInfo(class, methodName)
+	return `'{formatMemberReference(class, methodName)}' ({getDebugInfo(rawget(class, methodName))})`
+end
+
+
+
+local function expecttype(value, expectedType, ...)
+	local myType = type(value)
+	if not compareTruthful(myType, expectedType, ...) then
+		errorf("'%s' expected, got '%s'", expectedType, myType)
+	end
+	return value
+end
+
+local function expectluautype(value, expectedType, ...)
+	local myType = typeof(value)
+	if not compareTruthful(myType, expectedType, ...) then
+		errorf("'%s' expected, got '%s'", expectedType, myType)
+	end
+	return value
+end
+
+local function isclasstyperaw(class, expectedType)
+	return rawget(class, CLASS_TYPENAME) == expectedType
+end
+
+local function istype(value, ...)
+	return compareTruthful(type(value), ...)
+end
+
+local function isclass(class)
+	return istype(class, "table") and istype(rawget(class, CLASS_TYPENAME), "string")
+end
+
+local function isclasstype(class, expectedType)
+	expecttype(class, "table")
+	local typeName = rawget(class, CLASS_TYPENAME)
+	expecttype(typeName, "string")
+	return typeName == expectedType
+end
+
+-- utility
+
+local function removeindex(array, item)
+	local pos = table.find(array, item)
+	if pos then
+		return table.remove(array, pos)
+	end
+	return nil
+end
+
+local function removeindexthrow(array, item)
+	if not removeindex(array, item) then
+		warn(item)
+		error("invalid item index")
+	end
+	return item -- table.remove would return passed
+end
+
 
 local function getcallstacksize(step)
 	step = step or 1000
@@ -88,73 +181,6 @@ local function getcallstacksize(step)
 
 	return high - 1
 end
-
-local CLASS_BASE = "__base"
-local CLASS_TYPENAME = "__type"
-local CLASS_ID = "__id"
-local CLASS_BUILDER = "__builder"
-
-local CLASS_CONSTRUCTOR = "constructor"
-local CLASS_DESTRUCTOR = "destructor"
-local CLASS_OBJECT_CREATOR = "new"
-local CLASS_OBJECT_DESTRUCTOR = "Destroy"
-
-local INSTANCE_ID = "__instanceId"
-
-local function getDebugInfo(method)
-	local source, line = debug.info(method, "sl")
-	return `{source}:{line}`
-end
-
-local function formatMemberReference(class, memberName)
-	return `{rawget(class, CLASS_TYPENAME)}.{memberName}`
-end
-
-local function getFullDebugInfo(class, methodName)
-	return `'{formatMemberReference(class, methodName)}' ({getDebugInfo(rawget(class, methodName))})`
-end
-
-
-local function isclasstyperaw(class, expectedType)
-	return class[CLASS_TYPENAME] == expectedType
-end
-
-local function isclasstype(class, expectedType)
-	return istype(class, "table") and isclasstyperaw(class, expectedType)
-end
-
-local function isclass(class)
-	return istype(class, "table") and istype(class[CLASS_TYPENAME], "string")
-end
-
--- output
-
-local function printf(...)
-	print(string.format(...))
-end
-
-local function warnf(...)
-	warn(string.format(...))
-end
-
-local function errorf(...)
-	error(string.format(...), 2)
-end
-
--- utility
-
-local function removeindex(array, item)
-	local pos = table.find(array, item)
-	if pos then
-		return table.remove(array, pos)
-	end
-end
-
-local function removeindexthrow(array, item)
-	assert(removeindex(array, item) ~= nil, "invalid item index")
-	return item -- table.remove would return passed
-end
-
 
 local inext = ipairs({})
 
@@ -365,31 +391,16 @@ local function assertf(expression, ...)
 	return expression
 end
 
-local function expecttype(value, expectedType, ...)
-	local myType = type(value)
-	if not compare(myType, expectedType, ...) then
-		errorf("'%s' expected, got '%s'", expectedType, myType)
-	end
-	return value
-end
-
-local function expectrbxtype(value, expectedType, ...)
-	local myType = typeof(value)
-	if not compare(myType, expectedType, ...) then
-		errorf("'%s' expected, got '%s'", expectedType, myType)
-	end
-	return value
-end
-
 local function expectclass(class)
 	expecttype(class, "table")
-	assert(class[CLASS_TYPENAME], "passed value is not a class")
+	assert(rawget(class, CLASS_TYPENAME), "passed value is not a class")
 	return class
 end
 
 local function expectclasstyperaw(class, expectedType)
-	if class[CLASS_TYPENAME] ~= expectedType then
-		errorf("'%s' expected, got '%s'", expectedType, class[CLASS_TYPENAME])
+	local classTypename = rawget(class, CLASS_TYPENAME)
+	if classTypename ~= expectedType then
+		errorf("'%s' expected, got '%s'", expectedType, classTypename)
 	end
 	return class
 end
@@ -515,7 +526,7 @@ local DuskObject = {} do
 				warn("object is deleted", self)
 				errorf("attempt to assign to deleted object with index '%s'", tostring(k))
 			end
-			
+
 		end
 
 		local clearAndBlock = informerSettings.ClearAndBlock
@@ -1384,6 +1395,7 @@ library.warnl = warnl
 library.removeindex = removeindex
 library.removeindexthrow = removeindexthrow
 library.inext = inext
+library.getcallstacksize = getcallstacksize
 
 library.readbit = readbit
 library.writebit = writebit
@@ -1393,7 +1405,7 @@ library.getalpha = getalpha
 
 library.assertf = assertf
 library.expecttype = expecttype
-library.expectrbxtype = expectrbxtype
+library.expectluautype = expectluautype
 library.expectclass = expectclass
 library.expectclasstyperaw = expectclasstyperaw
 library.expectclasstype = expectclasstype
@@ -1402,10 +1414,8 @@ library.istype = istype
 library.isprimitive = isprimitive
 library.iscclosure = iscclosure
 library.islclosure = islclosure
-library.getcallstacksize = getcallstacksize
-library.isclasstyperaw = isclasstyperaw
-library.isclasstype = isclasstype
 library.isclass = isclass
+library.isclasstype = isclasstype
 
 library.buildclass = buildclass
 
