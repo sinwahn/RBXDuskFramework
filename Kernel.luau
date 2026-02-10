@@ -119,7 +119,7 @@ local ClassModule = setmetatable({}, Module) do
 		local class = self:GetReturnValue()
 		if not class then return end
 
-		if not class.__type then
+		if not rawget(class, "__type") then
 			buildclass(self.Name, class)
 		end
 
@@ -444,7 +444,7 @@ local PackageManager = {} do
 		local rootFolderNames = self.RootFolderPaths
 		for _, path in next, rootFolderNames do
 			if string.sub(scriptPath, 1, #path) == path then
-				-- step to the next character; plus skipping '.'
+				-- lua string begins at 1; plus skipping '.' 
 				inClassesScriptPath = string.sub(scriptPath, #path + 2, -1)
 				break
 			end

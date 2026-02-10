@@ -285,12 +285,12 @@ do
 
 			local tab = string.rep('\t', layer)
 
-			if table.find(printedTables, t) then
-				outputFunction(tab, "*** already printed ***")
+			if printedTables[t] then
+				outputFunction(tab, formatvalue(t), "*** already printed ***")
 				return
 			end
 
-			table.insert(printedTables, t)
+			printedTables[t] = 42
 
 			for i, v in next, t do
 				outputFunction(tab, i, formatvalue(v))
@@ -494,7 +494,7 @@ local DuskObject = {} do
 				end
 
 			elseif informAliveRBXScriptConnection and vtype == "RBXScriptConnection" then
-				if not value.Connected then
+				if value.Connected then
 					inform(name, value, "alive RBXScriptConnection; possible dangling connection")
 				end
 
@@ -515,11 +515,7 @@ local DuskObject = {} do
 				warn("object is deleted", self)
 				errorf("attempt to assign to deleted object with index '%s'", tostring(k))
 			end
-
-			local function operationError(self)
-				warn("object is deleted", self)
-				error("attempt to perform operation with deleted object")
-			end
+			
 		end
 
 		local clearAndBlock = informerSettings.ClearAndBlock
@@ -608,7 +604,7 @@ local ClassBuilder do
 
 			self.ObjectCreator = emptyFunction
 			self.OriginalMetatable = getmetatable(class)
-			
+
 			return self
 		end
 
@@ -629,11 +625,11 @@ local ClassBuilder do
 		function ClassBuilder:CreatePureVirtualMethodHandler(memberName, dummyMethod)
 			local originalClass = self.Class
 			local function pureVirtualMethodHandler(self)
-				local message = `attempt to call pure virtual method '%s' for class '%s',\noriginal dummy method is at %s`
+				local message = `attempt to call pure virtual method '%s' for class '%s',\noriginal dummy method is at '%s'`
 				message = string.format(message,
 					memberName,
 					self.__type,
-					getFullDebugInfo(originalClass, memberName)
+					getDebugInfo(dummyMethod)
 				)
 
 				if pureVirtualMethodCallError then
@@ -906,7 +902,7 @@ local ClassBuilder do
 			local function pureVirtualHandler(classBuilder, memberName)
 				local method = getReferredMethod(classBuilder, memberName)
 				local handler = classBuilder:CreatePureVirtualMethodHandler(memberName, method)
-				classBuilder:AddOwnMember(memberName, handler)
+				classBuilder:ForceAddOwnMember(memberName, handler)
 				classBuilder:HandleAttribute({AttributeType.Virtual, memberName}, true)
 				classBuilder:RegisterPureVirtual(method, memberName, handler)
 			end
@@ -1016,24 +1012,34 @@ local ClassBuilder do
 					if not self:HasMemberAttribute(memberName,
 						AttributeType.PureVirtualVirtual)
 					then
-						self:AddOwnMember(memberName, methodOrValue)
+						self:TryAddOwnMember(memberName, methodOrValue)
 					end
 
 				end
 			end
 		end
 
-		function ClassBuilder:AddOwnMember(name, methodOrValue)
+		function ClassBuilder:ForceAddOwnMember(name, methodOrValue)
 			if logClassBuildingProcess then
-				print("\t own member", name)
+				print("\t added own member", name)
 			end
 			self.OwnMembers[name] = methodOrValue
+		end
+
+		function ClassBuilder:TryAddOwnMember(name, methodOrValue)
+			if self.OwnMembers[name] ~= nil then
+				if logClassBuildingProcess then
+					print("\t member already exists", name)
+				end
+			else
+				self:ForceAddOwnMember(name, methodOrValue)
+			end
 		end
 
 		function ClassBuilder:AssignClassBuildInfo()
 			local class = self.Class
 			rawset(class, CLASS_TYPENAME, self.ClassName)
-			rawset(class, CLASS_ID, self.ClassIdCounter)
+			rawset(class, CLASS_ID, self.ClassId)
 			rawset(class, CLASS_BUILDER, self)
 		end
 
@@ -1052,12 +1058,12 @@ local ClassBuilder do
 		local function importDestructorGuard(...)
 			error("cannot destroy class object before finalization")
 		end
-		
+
 		local metatableGuard = {}
 		function metatableGuard:__newindex(key, value)
 			error(`trying to assign '{key}' to the settled '{getBuilder(self).ClassName}' class during building phase`)
 		end
-		
+
 		function ClassBuilder:SetImportPhaseGuards()
 			local class = self.Class
 			rawset(class, CLASS_OBJECT_CREATOR, importCreatorGuard)
@@ -1070,7 +1076,7 @@ local ClassBuilder do
 			print("declaration at", getFullDebugInfo(class, memberName), class)
 			error(`cannot define reserved '{memberName}()'`)
 		end
-		
+
 		function ClassBuilder:ValidateReservedMembers()
 			local class = self.Class
 
@@ -1120,7 +1126,7 @@ local ClassBuilder do
 		function ClassBuilder:RegisterImplementation(method, implementation, methodName)
 			local exisitngImplementation = self.MethodToImplementation[method]
 			if exisitngImplementation
-				and exisitngImplementation ~= exisitngImplementation
+				and exisitngImplementation ~= implementation
 				and exisitngImplementation ~= declaredFunction then
 				error(`duplicate implementation of '{methodName}': last: {getFullDebugInfo(self.Class, methodName)}\n new: {getDebugInfo(method)}`)
 			end
@@ -1164,9 +1170,7 @@ local ClassBuilder do
 
 					-- check if we are calling constructor with self of it's own class or derived one
 					local myClass = getmetatable(self)
-					if getmetatable(self) == myClass
-						or baseTableClassSearch(rawget(myClass, CLASS_BASE), myClass)
-					then
+					if baseTableClassSearch(rawget(myClass, CLASS_BASE), myClass) then
 						originalConstructor(self, ...)
 					else
 						print("passed class:", myClass)
@@ -1187,31 +1191,25 @@ local ClassBuilder do
 					error(`cannot create instance of abstract class '{self.ClassName}'`)
 				end
 			else
-				if constructor then
-					self.ObjectCreator = function(...)
-						local object = setmetatable({}, myClass)
-						assert(select('#', constructor(object, ...)) == 0, "constructor cannot return anything")
-						return object
-					end
-				else
-					self.ObjectCreator = function()
-						return setmetatable({}, myClass)
-					end
+				self.ObjectCreator = function(...)
+					local object = setmetatable({}, myClass)
+					assert(select('#', constructor(object, ...)) == 0, "constructor cannot return anything")
+					return object
 				end
 			end
 
 			myClass[CLASS_CONSTRUCTOR] = constructor
 
 		end
-		
+
 		function ClassBuilder:RemoveImportGuards()
 			local class = self.Class
 			setmetatable(class, self.OriginalMetatable)
 		end
-		
+
 		function ClassBuilder:Finalize()
 			self:RemoveImportGuards()
-			
+
 			local class = self.Class
 			local methodToImplementation = self.MethodToImplementation
 
